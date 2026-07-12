@@ -28,58 +28,30 @@ enum FaceGuideStatus {
 }
 
 FaceGuideStatus _getFaceGuideStatus(Face face, Rect guideRect) {
-  final rect = face.boundingBox;
+  final box = face.boundingBox;
 
-  final double faceHeight = rect.height.toDouble();
-  final double faceWidth = rect.width.toDouble();
+  // Check if face center is roughly within the oval
+  final faceCenter = box.center;
+  final ovalCenter = guideRect.center;
 
-// Too close (User's face is occupying too much space, meaning neck/shoulders are inside)
-  if (faceHeight > guideRect.height * 0.75 ||
-      faceWidth > guideRect.width * 0.75) {
-    return FaceGuideStatus.tooClose;
-  }
+  // Normalize to oval space
+  final dx = (faceCenter.x - ovalCenter.dx) / (guideRect.width / 2);
+  final dy = (faceCenter.y - ovalCenter.dy) / (guideRect.height / 2);
 
-// Too far (Face is too small inside the frame)
-  if (faceHeight < guideRect.height * 0.45) {
-    return FaceGuideStatus.tooFar;
-  }
+  // Face size relative to oval (face should fill ~60-90% of oval)
+  final faceToOvalWidthRatio = box.width / guideRect.width;
+  final faceToOvalHeightRatio = box.height / guideRect.height;
 
-  final mesh = face.mesh;
+  // Center check: face center must be inside the oval equation
+  final isCentered = (dx * dx + dy * dy) <= 0.25; // within inner 50% of oval
 
-// Best check using mesh
-  if (mesh != null && mesh.points.isNotEmpty) {
-    for (final p in mesh.points) {
-      final double px = (p.x as num).toDouble();
-      final double py = (p.y as num).toDouble();
-
-      if (!_isPointInsideOval(px, py, guideRect)) {
-        return FaceGuideStatus.outsideFrame;
-      }
-    }
-
-    return FaceGuideStatus.good;
-  }
-
-// Fallback to bounding box points
-  final List<dynamic> points = [
-    rect.topLeft,
-    rect.topRight,
-    rect.bottomLeft,
-    rect.bottomRight,
-    rect.center,
-  ];
-
-  for (final point in points) {
-    final double px = (point.x as num).toDouble();
-    final double py = (point.y as num).toDouble();
-
-    if (!_isPointInsideOval(px, py, guideRect)) {
-      return FaceGuideStatus.outsideFrame;
-    }
-  }
+  if (!isCentered) return FaceGuideStatus.outsideFrame;
+  if (faceToOvalWidthRatio < 0.5 || faceToOvalHeightRatio < 0.5) return FaceGuideStatus.tooFar;
+  if (faceToOvalWidthRatio > 1.1 || faceToOvalHeightRatio > 1.1) return FaceGuideStatus.tooClose;
 
   return FaceGuideStatus.good;
 }
+
 
 bool _isPointInsideOval(double px, double py, Rect ovalRect) {
   final double cx = ovalRect.center.dx;
@@ -467,11 +439,11 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
   }
 
   Rect _buildGuideOvalRect(double width, double height) {
+    final bool isPortrait = height > width;
     return Rect.fromCenter(
-      center: Offset(width / 2, height / 2),
-      width: width * 0.36,
-      height: height * 0.62,
-    );
+        center: Offset(width / 2, height / 2),
+        width: width * (isPortrait ? 0.52 : 0.36),
+        height: height * (isPortrait ? 0.55 : 0.62),);
   }
 
   void _drawStatusText(
