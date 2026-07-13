@@ -17,6 +17,56 @@ import 'segmentation_rendering.dart';
 /// a disposed canvas.
 final Map<String, web.HTMLCanvasElement> _activeCanvases = {};
 final Set<String> _registeredViewTypes = {};
+enum _LivenessStep { waitRight, waitLeft, waitCenter, done }
+// ---- Liveness --------------------------------------------------------
+_LivenessStep livenessStep = _LivenessStep.waitRight;
+ const double _yawThreshold = 0.35;
+ const double _centerTolerance = 0.15;
+
+void onLivenessComplete() {}
+
+double _estimateYaw(Face face) {
+  final mesh = face.mesh;
+  if (mesh == null || mesh.points.length < 455) return 0;
+  final nose = mesh.points[1];
+  final leftCheek = mesh.points[234];
+  final rightCheek = mesh.points[454];
+  final noseX = (nose.x as num).toDouble();
+  final leftX = (leftCheek.x as num).toDouble();
+  final rightX = (rightCheek.x as num).toDouble();
+  final faceWidth = rightX - leftX;
+  if (faceWidth == 0) return 0;
+  return (noseX - (leftX + faceWidth / 2)) / faceWidth;
+}
+
+void _updateLiveness(Face face) {
+  if (livenessStep == _LivenessStep.done) return;
+  final yaw = _estimateYaw(face);
+  switch (livenessStep) {
+    case _LivenessStep.waitRight:
+      if (yaw > _yawThreshold) {
+        livenessStep = _LivenessStep.waitLeft;
+        debugPrint('ghasem step right');
+      }
+    case _LivenessStep.waitLeft:
+      if (yaw < -_yawThreshold) {
+        livenessStep = _LivenessStep.waitCenter;
+        debugPrint('ghasem step left');
+      }
+    case _LivenessStep.waitCenter:
+      if (yaw.abs() < _centerTolerance) {
+        livenessStep = _LivenessStep.done;
+        debugPrint('ghasem step center');
+        onLivenessComplete();
+      }
+    case _LivenessStep.done:
+      break;
+  }
+}
+
+
+
+
 
 enum FaceGuideStatus {
   noFace,
@@ -75,7 +125,6 @@ Color _statusColor(FaceGuideStatus status) {
     case FaceGuideStatus.tooClose:
     case FaceGuideStatus.anotherPerson:
     case FaceGuideStatus.outsideFrame:
-
       return const Color(0xFFEF4444); // Red
   }
 }
@@ -181,7 +230,7 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
     if (_registeredViewTypes.add(viewType)) {
       ui_web.platformViewRegistry.registerViewFactory(
         viewType,
-        (int _) => _activeCanvases[viewType]!,
+            (int _) => _activeCanvases[viewType]!,
       );
     }
   }
@@ -222,11 +271,13 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
   /// Mirrors backend + FPS into the page title so automated runs (and
   /// curious users) can read the pipeline state without a DOM inspector.
   void updateStatusTitle({double? fps}) {
-    final int now = DateTime.now().millisecondsSinceEpoch;
+    final int now = DateTime
+        .now()
+        .millisecondsSinceEpoch;
     if (fps != null && now - _lastTitleUpdateMs < 1000) return;
     _lastTitleUpdateMs = now;
     final String backend =
-        activeAccelerator == '?' ? 'tflite-js' : activeAccelerator;
+    activeAccelerator == '?' ? 'tflite-js' : activeAccelerator;
     web.document.title = fps == null
         ? 'fdt demo · $backend'
         : 'fdt demo · $backend · ${fps.toStringAsFixed(0)} fps';
@@ -301,7 +352,8 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
     if (video!.videoWidth == 0 || video!.videoHeight == 0) return;
     busy = true;
     try {
-      final sw = Stopwatch()..start();
+      final sw = Stopwatch()
+        ..start();
       final faces = await detector!.detectFacesFromVideo(video!, mode: mode);
       SegmentationMask? mask;
       if (showSegmentation && detector!.isSegmentationReady) {
@@ -333,11 +385,9 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
     }
   }
 
-  void _drawGuideOval(
-    web.CanvasRenderingContext2D ctx,
-    Rect rect,
-    Color color,
-  ) {
+  void _drawGuideOval(web.CanvasRenderingContext2D ctx,
+      Rect rect,
+      Color color,) {
     ctx
       ..beginPath()
       ..strokeStyle = cssColor(color).toJS
@@ -421,12 +471,14 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
 // Draw detected face bounding boxes with status color mapping
     for (final face in faces) {
       final faceStatus = _getFaceGuideStatus(face, guideRect);
+      _updateLiveness(face);
       final faceColor = _statusColor(faceStatus);
       // drawFace(ctx, face, overrideColor: faceColor);
     }
 
 // Safely un-mirror and write text onto the mirrored canvas
     final bool isMirrored = canvas.style.transform.contains('scaleX(-1)');
+
     _drawStatusText(
       ctx,
       _statusMessage(status),
@@ -446,15 +498,13 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
         height: height * (isPortrait ? 0.55 : 0.62),);
   }
 
-  void _drawStatusText(
-    web.CanvasRenderingContext2D ctx,
-    String text,
-    double x,
-    double y,
-    Color color,
-    double canvasWidth,
-    bool isMirrored,
-  ) {
+  void _drawStatusText(web.CanvasRenderingContext2D ctx,
+      String text,
+      double x,
+      double y,
+      Color color,
+      double canvasWidth,
+      bool isMirrored,) {
     ctx.save();
 //     if (isMirrored) {
 // // Counteract CSS mirroring transform by translation and reverse-scaling on Canvas level
@@ -467,16 +517,15 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
 //       ..fillStyle = cssColor(color).toJS
 //       ..textAlign = 'center'
 //       ..fillText(text, x, y);
-    print("ghasem state : $text");
+   // print("ghasem state : $text");
 
     ctx.restore();
   }
 
-  void drawFace(
-    web.CanvasRenderingContext2D ctx,
-    Face face, {
-    Color? overrideColor,
-  }) {
+  void drawFace(web.CanvasRenderingContext2D ctx,
+      Face face, {
+        Color? overrideColor,
+      }) {
     if (!showBoundingBoxes) return;
 
     final rect = face.boundingBox;
@@ -504,188 +553,189 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) {
-          void both(VoidCallback fn) {
-            fn();
-            setState(() {});
-            setSheet(() {});
-          }
+      builder: (ctx) =>
+          StatefulBuilder(
+            builder: (ctx, setSheet) {
+              void both(VoidCallback fn) {
+                fn();
+                setState(() {});
+                setSheet(() {});
+              }
 
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              const Text(
-                'Detection',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-              ),
-              Wrap(
-                spacing: 6,
+              return ListView(
+                padding: const EdgeInsets.all(16),
                 children: [
-                  const Text('Mode:'),
-                  for (final m in FaceDetectionMode.values)
-                    ChoiceChip(
-                      label: Text(m.name),
-                      selected: mode == m,
-                      onSelected: (_) => both(() => mode = m),
-                    ),
-                ],
-              ),
-              Wrap(
-                spacing: 6,
-                children: [
-                  const Text('Model:'),
-                  for (final m in FaceDetectionModel.values)
-                    ChoiceChip(
-                      label: Text(m.name),
-                      selected: model == m,
-                      onSelected: (_) async {
-                        both(() => model = m);
-                        await restartDetector();
-                      },
-                    ),
-                ],
-              ),
-              const Divider(),
-              const Text(
-                'Display',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              CheckboxListTile(
-                dense: true,
-                title: const Text('Bounding boxes'),
-                value: showBoundingBoxes,
-                onChanged: (v) => both(() => showBoundingBoxes = v ?? true),
-              ),
-              CheckboxListTile(
-                dense: true,
-                title: const Text('Face mesh'),
-                value: showMesh,
-                onChanged: (v) => both(() => showMesh = v ?? true),
-              ),
-              CheckboxListTile(
-                dense: true,
-                title: const Text('Landmarks'),
-                value: showLandmarks,
-                onChanged: (v) => both(() => showLandmarks = v ?? true),
-              ),
-              CheckboxListTile(
-                dense: true,
-                title: const Text('Irises'),
-                value: showIrises,
-                onChanged: (v) => both(() => showIrises = v ?? true),
-              ),
-              CheckboxListTile(
-                dense: true,
-                title: const Text('Eye contours'),
-                value: showEyeContours,
-                onChanged: (v) => both(() => showEyeContours = v ?? true),
-              ),
-              CheckboxListTile(
-                dense: true,
-                title: const Text('Eye mesh'),
-                value: showEyeMesh,
-                onChanged: (v) => both(() => showEyeMesh = v ?? false),
-              ),
-              SwitchListTile(
-                dense: true,
-                title: const Text('Smile & eye-open'),
-                value: showClassification,
-                onChanged: (v) => both(() => showClassification = v),
-              ),
-              const Divider(),
-              SwitchListTile(
-                dense: true,
-                title: const Text('Segmentation'),
-                value: showSegmentation,
-                onChanged: (v) async {
-                  both(() => showSegmentation = v);
-                  await restartDetector();
-                },
-              ),
-              if (showSegmentation) ...[
-                Wrap(
-                  spacing: 6,
-                  children: [
-                    const Text('Model:'),
-                    for (final m in SegmentationModel.values)
-                      ChoiceChip(
-                        label: Text(m.name),
-                        selected: segmentationModel == m,
-                        onSelected: (_) async {
-                          both(() => segmentationModel = m);
-                          await restartDetector();
-                        },
-                      ),
-                  ],
-                ),
-                SwitchListTile(
-                  dense: true,
-                  title: const Text('Virtual background'),
-                  value: showVirtualBackground,
-                  onChanged: (v) => both(() => showVirtualBackground = v),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
+                  const Text(
+                    'Detection',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
+                  Wrap(
+                    spacing: 6,
                     children: [
-                      const SizedBox(width: 100, child: Text('Threshold')),
-                      Expanded(
-                        child: Slider(
-                          value: segmentationThreshold,
-                          onChanged: (v) =>
-                              both(() => segmentationThreshold = v),
+                      const Text('Mode:'),
+                      for (final m in FaceDetectionMode.values)
+                        ChoiceChip(
+                          label: Text(m.name),
+                          selected: mode == m,
+                          onSelected: (_) => both(() => mode = m),
                         ),
-                      ),
-                      Text(segmentationThreshold.toStringAsFixed(2)),
                     ],
                   ),
-                ),
-                Wrap(
-                  spacing: 6,
-                  children: [
-                    const Text('Mask color:'),
-                    for (final c in const <Color>[
-                      Color(0x8800FF00),
-                      Color(0x88FF0000),
-                      Color(0x880000FF),
-                      Color(0x88FFFF00),
-                      Color(0x88FF00FF),
-                      Color(0x8800FFFF),
-                    ])
-                      GestureDetector(
-                        onTap: () => both(() => maskColor = c),
-                        child: Container(
-                          margin: const EdgeInsets.only(right: 4),
-                          width: 22,
-                          height: 22,
-                          decoration: BoxDecoration(
-                            color: c,
-                            border: Border.all(
-                              color: maskColor.toARGB32() == c.toARGB32()
-                                  ? Colors.black
-                                  : Colors.transparent,
-                              width: 2,
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      const Text('Model:'),
+                      for (final m in FaceDetectionModel.values)
+                        ChoiceChip(
+                          label: Text(m.name),
+                          selected: model == m,
+                          onSelected: (_) async {
+                            both(() => model = m);
+                            await restartDetector();
+                          },
+                        ),
+                    ],
+                  ),
+                  const Divider(),
+                  const Text(
+                    'Display',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    title: const Text('Bounding boxes'),
+                    value: showBoundingBoxes,
+                    onChanged: (v) => both(() => showBoundingBoxes = v ?? true),
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    title: const Text('Face mesh'),
+                    value: showMesh,
+                    onChanged: (v) => both(() => showMesh = v ?? true),
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    title: const Text('Landmarks'),
+                    value: showLandmarks,
+                    onChanged: (v) => both(() => showLandmarks = v ?? true),
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    title: const Text('Irises'),
+                    value: showIrises,
+                    onChanged: (v) => both(() => showIrises = v ?? true),
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    title: const Text('Eye contours'),
+                    value: showEyeContours,
+                    onChanged: (v) => both(() => showEyeContours = v ?? true),
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    title: const Text('Eye mesh'),
+                    value: showEyeMesh,
+                    onChanged: (v) => both(() => showEyeMesh = v ?? false),
+                  ),
+                  SwitchListTile(
+                    dense: true,
+                    title: const Text('Smile & eye-open'),
+                    value: showClassification,
+                    onChanged: (v) => both(() => showClassification = v),
+                  ),
+                  const Divider(),
+                  SwitchListTile(
+                    dense: true,
+                    title: const Text('Segmentation'),
+                    value: showSegmentation,
+                    onChanged: (v) async {
+                      both(() => showSegmentation = v);
+                      await restartDetector();
+                    },
+                  ),
+                  if (showSegmentation) ...[
+                    Wrap(
+                      spacing: 6,
+                      children: [
+                        const Text('Model:'),
+                        for (final m in SegmentationModel.values)
+                          ChoiceChip(
+                            label: Text(m.name),
+                            selected: segmentationModel == m,
+                            onSelected: (_) async {
+                              both(() => segmentationModel = m);
+                              await restartDetector();
+                            },
+                          ),
+                      ],
+                    ),
+                    SwitchListTile(
+                      dense: true,
+                      title: const Text('Virtual background'),
+                      value: showVirtualBackground,
+                      onChanged: (v) => both(() => showVirtualBackground = v),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        children: [
+                          const SizedBox(width: 100, child: Text('Threshold')),
+                          Expanded(
+                            child: Slider(
+                              value: segmentationThreshold,
+                              onChanged: (v) =>
+                                  both(() => segmentationThreshold = v),
                             ),
                           ),
-                        ),
+                          Text(segmentationThreshold.toStringAsFixed(2)),
+                        ],
                       ),
+                    ),
+                    Wrap(
+                      spacing: 6,
+                      children: [
+                        const Text('Mask color:'),
+                        for (final c in const <Color>[
+                          Color(0x8800FF00),
+                          Color(0x88FF0000),
+                          Color(0x880000FF),
+                          Color(0x88FFFF00),
+                          Color(0x88FF00FF),
+                          Color(0x8800FFFF),
+                        ])
+                          GestureDetector(
+                            onTap: () => both(() => maskColor = c),
+                            child: Container(
+                              margin: const EdgeInsets.only(right: 4),
+                              width: 22,
+                              height: 22,
+                              decoration: BoxDecoration(
+                                color: c,
+                                border: Border.all(
+                                  color: maskColor.toARGB32() == c.toARGB32()
+                                      ? Colors.black
+                                      : Colors.transparent,
+                                  width: 2,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ],
-                ),
-              ],
-              const Divider(),
-              EngineSettingsControls(
-                settings: engine,
-                onChanged: (s) async {
-                  both(() => engine = s);
-                  await restartDetector();
-                },
-              ),
-              const SizedBox(height: 24),
-            ],
-          );
-        },
-      ),
+                  const Divider(),
+                  EngineSettingsControls(
+                    settings: engine,
+                    onChanged: (s) async {
+                      both(() => engine = s);
+                      await restartDetector();
+                    },
+                  ),
+                  const SizedBox(height: 24),
+                ],
+              );
+            },
+          ),
     );
   }
 }
